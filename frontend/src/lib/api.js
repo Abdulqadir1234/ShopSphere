@@ -1,8 +1,15 @@
 import axios from 'axios'
+import { clearToken, getToken } from './token'
 
 export const API_URL = (
   import.meta.env.VITE_API_URL || 'http://localhost:8000/api'
 ).replace(/\/+$/, '')
+
+export const AUTH_UNAUTHORIZED_EVENT = 'shopsphere:unauthorized'
+
+// These endpoints legitimately answer 401 for bad credentials; a 401 there
+// means "wrong password", not "session expired".
+const PUBLIC_AUTH_PATHS = ['/auth/login', '/auth/register']
 
 const api = axios.create({
   baseURL: API_URL,
@@ -11,6 +18,16 @@ const api = axios.create({
     'Content-Type': 'application/json',
   },
   timeout: 15000,
+})
+
+api.interceptors.request.use((config) => {
+  const token = getToken()
+
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+
+  return config
 })
 
 api.interceptors.response.use(
@@ -29,6 +46,19 @@ api.interceptors.response.use(
     }
 
     error.normalized = normalized
+
+    const url = error.config?.url ?? ''
+    const isPublicAuthCall = PUBLIC_AUTH_PATHS.some((path) =>
+      url.includes(path),
+    )
+
+    if (normalized.status === 401 && !isPublicAuthCall) {
+      clearToken()
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(AUTH_UNAUTHORIZED_EVENT))
+      }
+    }
 
     return Promise.reject(error)
   },
